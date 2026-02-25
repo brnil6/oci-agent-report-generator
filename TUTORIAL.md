@@ -1,8 +1,9 @@
 # Agent in a Day - DOCX Report Server
 
-Build and deploy a standalone MCP server that generates professional DOCX reports
+Build and deploy a standalone server that generates professional DOCX reports
 using OCI Generative AI. Everything is created from scratch by Terraform — one
-agent, one Knowledge Base, one VM, no dependencies on any other project.
+agent, one Knowledge Base, one API Gateway, one VM, no dependencies on any
+other project.
 
 **Time:** ~45 minutes
 **Cost:** Under $5 if you tear down the same day
@@ -11,39 +12,41 @@ agent, one Knowledge Base, one VM, no dependencies on any other project.
 
 ## What You'll Build
 
-A single MCP server running on an OCI VM that:
+An OCI GenAI Agent that orchestrates two tools:
 
-1. Accepts a report request (title + query)
-2. Plans 3-6 report sections using an LLM
-3. For each section, searches a Knowledge Base for targeted data
-4. Writes each section with tables and charts
-5. Generates an executive summary and conclusion
-6. Assembles a branded DOCX document
-7. Uploads it to Object Storage and returns the URL
+1. **RAG Tool** — searches a Knowledge Base for relevant document data
+2. **API Endpoint Tool** — calls your report server to generate a DOCX
+
+The report server (FastMCP on an OCI VM behind an API Gateway) takes the
+agent's RAG results and:
+
+1. Plans 3-5 report sections using an LLM
+2. Writes all sections in parallel (LLM calls)
+3. Assembles a branded DOCX with tables, charts, executive summary
+4. Uploads to Object Storage and returns the download URL
 
 ```
-You upload documents
-        |
-        v
-  Documents Bucket --> Knowledge Base (hybrid search)
-                            |
-                            | searched by
-                            v
-  OCI Agent Hub -----> MCP Server (port 8000)
-  (orchestrator)            |
-                            +-- Plans sections (LLM)
-                            +-- Searches KB per section
-                            +-- Writes each section (LLM)
-                            +-- Assembles DOCX
-                            +-- Uploads to Reports Bucket
-                            |
-                            v
-                      Download URL
+User --> OCI Agent Hub
+              |
+              +-- RAG Tool --> Knowledge Base (hybrid search over your documents)
+              |
+              +-- API Endpoint Tool (HTTPS)
+                    |
+                    v
+              API Gateway (TLS termination)
+                    |
+                    v
+              MCP Server (port 8000, FastMCP)
+                    +-- Plans sections (LLM call)
+                    +-- Parallel section writing (LLM calls)
+                    +-- Assembles DOCX + uploads to Object Storage
+                    |
+                    v
+              Download URL returned to user
 ```
 
-There is **one agent** in this solution. The MCP server uses it as a search
-engine for document retrieval. OCI Agent Hub (if you register the tool there)
-acts as the orchestrator that decides when to call the tool.
+The agent passes its RAG results as context to the report tool, so the server
+can skip redundant KB searches and generate reports in ~10-30 seconds.
 
 ---
 
@@ -81,18 +84,20 @@ cd agent-day-doc-report
 
 ```
 agent-day-doc-report/
-+-- server.py              # MCP server (FastMCP, port 8000, one tool)
-+-- docx_report.py         # Report engine (plan, write, style, chart, assemble)
++-- server.py              # MCP server + REST endpoint (FastMCP, port 8000)
++-- docx_report.py         # Report engine (plan, parallel write, style, chart, assemble)
 +-- oci_auth.py            # OCI auth + LLM chat + KB search
++-- openapi.json           # OpenAPI spec for the API endpoint tool
 +-- requirements.txt       # Python dependencies
 +-- sample_docs/           # Put your source documents here
 +-- terraform/
-    +-- terraform.tfvars   # <-- EDIT THIS (2 values)
+    +-- terraform.tfvars   # <-- EDIT THIS (3 values)
     +-- variables.tf       # Input variables with defaults
     +-- provider.tf        # OCI provider
     +-- datasource.tf      # Image lookup, shape/AD discovery
-    +-- network.tf         # VCN + public subnet
-    +-- compute.tf         # VM + IAM dynamic group + policy
+    +-- network.tf         # VCN, public subnet, private subnet, NAT gateway
+    +-- apigateway.tf      # API Gateway + HTTPS routes
+    +-- compute.tf         # VM + IAM policy (Instance Principals)
     +-- agent.tf           # GenAI Agent + KB + RAG tool + endpoint
     +-- storage.tf         # Documents bucket + reports bucket
     +-- cloud-init.yaml    # VM bootstrap (Python, deps, systemd)
@@ -115,27 +120,33 @@ cp ~/Downloads/oracle_fy2025_report.pdf sample_docs/
 cp ~/Downloads/company_overview.docx sample_docs/
 ```
 
-The more relevant data you provide, the better the reports will be. The KB
-search retrieves context per-section, so having multiple documents covering
-different topics works well.
+The more relevant data you provide, the better the reports will be.
 
 ---
 
 ## Step 3: Configure terraform.tfvars
 
-Edit `terraform/terraform.tfvars`. You only need to set **two values**:
+Edit `terraform/terraform.tfvars`. You need to set **three values**:
 
-### 3.1 `compartment_ocid`
+### 3.1 `tenancy_ocid`
+
+Your tenancy OCID. Required for the IAM policy.
+
+**How to find it:**
+1. Log into the [OCI Console](https://cloud.oracle.com)
+2. Click your **profile icon** (top right) > **Tenancy: <name>**
+3. Copy the **OCID**
+
+### 3.2 `compartment_ocid`
 
 Where all resources will be created.
 
 **How to find it:**
-1. Log into the [OCI Console](https://cloud.oracle.com)
-2. Hamburger menu > **Identity & Security** > **Compartments**
-3. Click your compartment (or create a new one like `doc-report-workshop`)
-4. Copy the **OCID**
+1. Hamburger menu > **Identity & Security** > **Compartments**
+2. Click your compartment (or create a new one like `doc-report-workshop`)
+3. Copy the **OCID**
 
-### 3.2 `prefix` (optional)
+### 3.3 `prefix` (optional)
 
 A short label prepended to every resource name. Default is `docreport`.
 Change it if you want to avoid name collisions.
@@ -143,13 +154,12 @@ Change it if you want to avoid name collisions.
 ### Example
 
 ```hcl
+tenancy_ocid     = "ocid1.tenancy.oc1..aaaaaaa..."
+compartment_ocid = "ocid1.compartment.oc1..aaaaaaa..."
 prefix           = "docreport"
 region           = "eu-frankfurt-1"
-compartment_ocid = "ocid1.compartment.oc1..aaaaaaa..."
 genai_model      = "meta.llama-3.3-70b-instruct"
 ```
-
-That's it. Terraform creates everything else.
 
 ---
 
@@ -161,7 +171,7 @@ terraform init
 terraform plan
 ```
 
-Review the plan. You should see ~15 resources. Then:
+Review the plan. You should see ~18 resources. Then:
 
 ```bash
 terraform apply
@@ -173,20 +183,22 @@ Type `yes`. This takes 3-5 minutes.
 
 | Resource | Name | Purpose |
 |----------|------|---------|
-| VCN | `docreport-vcn` | Network (10.1.0.0/16) |
-| Public Subnet | `docreport-subnet` | VM lives here |
-| Security List | `docreport-seclist` | Opens SSH (22) + MCP (8000) |
-| Compute Instance | `docreport-mcp-server` | Oracle Linux 8, 1 OCPU, 8GB RAM |
-| Documents Bucket | `docreport-documents` | Upload source documents here |
-| Reports Bucket | `docreport-reports` | Generated DOCX reports land here |
-| Knowledge Base | `docreport-kb` | Hybrid search over your documents |
-| Data Source | `docreport-datasource` | Links KB to the documents bucket |
-| Ingestion Job | `docreport-initial-ingestion` | First indexing run |
-| Agent | `docreport-agent` | GenAI Agent with RAG tool |
-| Agent Endpoint | `docreport-endpoint` | API endpoint for KB search |
+| VCN | `<prefix>-vcn` | Network (10.1.0.0/16) |
+| Public Subnet | `<prefix>-subnet` | VM and API Gateway live here |
+| Private Subnet | `<prefix>-agent-subnet` | OCI Agent's Private Endpoint (with NAT) |
+| NAT Gateway | `<prefix>-natgw` | Outbound internet for the private subnet |
+| Security List | `<prefix>-seclist` | Opens SSH (22), HTTP (8000), HTTPS (443) |
+| API Gateway | `<prefix>-api-gw` | HTTPS termination in front of the server |
+| Compute Instance | `<prefix>-mcp-server` | Oracle Linux 8, 1 OCPU, 8GB RAM |
+| Documents Bucket | `<prefix>-documents` | Upload source documents here |
+| Reports Bucket | `<prefix>-reports` | Generated DOCX reports land here |
+| Knowledge Base | `<prefix>-kb` | Hybrid search over your documents |
+| Data Source | `<prefix>-datasource` | Links KB to the documents bucket |
+| Ingestion Job | `<prefix>-initial-ingestion` | First indexing run |
+| Agent | `<prefix>-agent` | GenAI Agent with RAG tool |
+| Agent Endpoint | `<prefix>-endpoint` | API endpoint for agent interaction |
 | RAG Tool | `rag-tool` | Connects KB to the agent |
-| Dynamic Group | `docreport-mcp-dyn-group` | IAM identity for the VM |
-| IAM Policy | `docreport-mcp-policy` | Grants GenAI + Object Storage access |
+| IAM Policy | `<prefix>-mcp-policy` | Instance Principals auth (by instance OCID) |
 
 ### Cost
 
@@ -214,7 +226,7 @@ Then trigger a KB ingestion so the agent can search them:
 
 **Option A: OCI Console**
 1. Go to **AI Services** > **Generative AI Agents** > **Knowledge Bases**
-2. Click `docreport-kb` > **Data Sources** > `docreport-datasource`
+2. Click `<prefix>-kb` > **Data Sources** > `<prefix>-datasource`
 3. Click **Create Ingestion Job**
 4. Wait for it to complete (1-3 minutes depending on document count)
 
@@ -271,97 +283,98 @@ INFO:     Uvicorn running on http://0.0.0.0:8000
 
 ---
 
-## Step 7: Test
+## Step 7: Test the REST Endpoint
 
-### List available tools
-
-```bash
-IP=$(terraform output -raw mcp_server_public_ip)
-
-curl -X POST http://$IP:8000/mcp \
-  -H "Content-Type: application/json" \
-  -d '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}'
-```
-
-You should see `generate_docx_report` in the response.
-
-### Generate a report
+Test the report generation endpoint through the API Gateway:
 
 ```bash
-curl -X POST http://$IP:8000/mcp \
+# Get the API Gateway URL
+GW=$(cd terraform && terraform output -raw api_gateway_url)
+echo "API Gateway: $GW"
+
+# Health check
+curl -s "https://$(echo $GW | cut -d/ -f3)/api/health"
+
+# Generate a test report (adjust title/query to match your documents)
+curl -X POST "https://$(echo $GW | cut -d/ -f3)/api/generate_report" \
   -H "Content-Type: application/json" \
   -d '{
-    "jsonrpc": "2.0",
-    "id": 2,
-    "method": "tools/call",
-    "params": {
-      "name": "generate_docx_report",
-      "arguments": {
-        "title": "Oracle FY2025 Analysis",
-        "query": "Analyze Oracle fiscal year 2025 financial results"
-      }
-    }
+    "title": "Oracle FY2025 Analysis",
+    "query": "Analyze Oracle fiscal year 2025 financial results"
   }'
 ```
 
-This takes 2-3 minutes (multiple LLM + KB calls). The response includes an
-Object Storage URL where you can download the DOCX.
+The response includes an Object Storage URL where you can download the DOCX.
 
 ---
 
-## Step 8: Register in OCI Agent Hub (Optional)
+## Step 8: Register the API Endpoint Tool on the Agent
 
-To let OCI Agent Hub call this tool automatically:
+This is the key step — connecting the report server to the OCI Agent so it can
+call it automatically alongside the RAG tool.
 
-1. **OCI Console** > **AI Services** > **Agent Hub**
-2. Create or edit an agent
-3. Add a **Custom MCP Tool**
-4. Set the endpoint URL:
-   ```
-   http://<your-server-ip>:8000/mcp
-   ```
-   (Get this from `terraform output mcp_endpoint`)
-5. Users can now say "Generate a report on X" and the agent will call your tool
+1. **OCI Console** > **AI Services** > **Generative AI Agents**
+2. Click your agent (`<prefix>-agent`) > **Tools** > **Create Tool**
+3. Select **Custom tool** > **API endpoint calling (agent execution)**
+4. Paste the OpenAPI schema from `openapi.json` in the repo root
+5. Auth: **No authentication**
+6. **Important:** Select the **private subnet** (`<prefix>-agent-subnet`)
+7. Save and verify the tool shows as **Active**
+
+### Why the Private Subnet?
+
+The OCI Agent creates a Private Endpoint (PE) in the selected subnet to make
+HTTP calls. The PE only has a private IP, so it needs a **NAT gateway** for
+outbound internet access. The public subnet's IGW only works for resources
+with public IPs. The private subnet (`<prefix>-agent-subnet`) has a NAT
+gateway route configured by Terraform.
+
+> **If you select the public subnet, the agent will fail with "Internal
+> Execution Error" and requests will never reach your server.**
+
+### Test via Agent Chat
+
+Go to the agent's chat interface and try:
+
+```
+Search the knowledge base for Oracle FY2025 financial data, then use the
+generateReport tool to create a DOCX report titled "Oracle FY2025 Analysis"
+analyzing Oracle's fiscal year 2025 results. Pass the search results as
+the context parameter.
+```
+
+The agent should:
+1. Call the RAG tool to search the KB
+2. Call generateReport with the title, query, and RAG results as context
+3. Return a download URL for the DOCX report
 
 ---
 
 ## How It Works
 
-When `generate_docx_report` is called:
+When `generateReport` is called via the API endpoint:
 
 ```
 1. PLAN (1 LLM call)
    "What sections should this report have?"
-   --> ["Revenue Performance", "Cloud Growth", "Profitability", "Outlook"]
+   --> ["Revenue Performance", "Cloud Growth", "Profitability", "Outlook", "Risk Factors"]
 
-2. WRITE EACH SECTION (1 KB search + 1 LLM call per section)
-   For "Revenue Performance":
-     KB: "Analyze Oracle FY2025 Revenue Performance" --> relevant paragraphs
-     LLM: write heading + text + data table + chart_data as JSON
+2. WRITE ALL SECTIONS IN PARALLEL (1 LLM call per section)
+   Each section receives the RAG context passed by the agent.
+   All sections written concurrently via ThreadPoolExecutor.
 
-   For "Cloud Growth":
-     KB: "Analyze Oracle FY2025 Cloud Growth" --> different relevant paragraphs
-     LLM: write section JSON
-     ... repeat for each section
-
-3. EXECUTIVE SUMMARY (1 LLM call)
-   Combines all section summaries into a 2-3 paragraph overview
-
-4. CONCLUSION (1 LLM call)
-   Recommendations and areas for further analysis
-
-5. ASSEMBLE DOCX
-   Oracle-branded styling, data tables, bar charts, centered title page
-
-6. UPLOAD
-   PUT to reports bucket, return download URL
+3. ASSEMBLE DOCX
+   - Template-based executive summary and conclusion (no LLM calls)
+   - Oracle-branded styling, data tables, bar charts, centered title page
+   - Upload to reports bucket, return download URL
 ```
 
-For a 5-section report: **13 API calls** = 1 plan + 5 KB + 5 writes + 1 summary + 1 conclusion.
+When the agent passes RAG results as context (the recommended flow), the
+server skips per-section KB searches entirely. This brings generation time
+down to ~10-15 seconds for a 5-section report.
 
-The key insight: each section gets its **own KB search** with a targeted query.
-A section about cloud growth searches for cloud-specific data, not the same
-generic blob used for revenue analysis. This is what makes the reports good.
+Without context (direct API call), the server falls back to parallel KB
+searches per section, taking ~30 seconds for a 3-section report.
 
 ---
 
@@ -405,10 +418,19 @@ for f in ['oci_auth.py', 'docx_report.py', 'server.py']:
 
 ### "Connection refused" on port 8000
 
-Cloud-init takes 2-3 minutes after the instance starts. Check:
+Cloud-init takes a few minutes after the instance starts. Check:
 ```bash
 ssh -i /tmp/docreport_key opc@$IP 'sudo journalctl -u mcp-server --no-pager -n 50'
 ```
+
+### Agent returns "Internal Execution Error"
+
+This almost always means the agent's Private Endpoint can't reach the API
+Gateway. Check:
+- Did you select the **private subnet** (`<prefix>-agent-subnet`) when
+  creating the API endpoint tool? The public subnet will NOT work.
+- Is the NAT gateway active? (OCI Console > Networking > NAT Gateways)
+- Is the API Gateway healthy? Test with curl from your laptop first.
 
 ### KB search returns empty
 
@@ -426,10 +448,13 @@ python3.11 -m pip install --user -r requirements.txt
 sudo systemctl restart mcp-server
 ```
 
-### Report generation is slow
+### Agent only calls RAG, not generateReport
 
-Each report makes 10-15 API calls. Normal time is 2-3 minutes. If it's slower,
-the LLM endpoint might be under load — this is expected with on-demand models.
+The agent may need an explicit prompt. Try:
+```
+Search the knowledge base for <topic>, then use the generateReport tool to
+create a DOCX report. Pass the search results as the context parameter.
+```
 
 ### Knowledge Base limit reached
 
@@ -438,7 +463,7 @@ a different region.
 
 ### Instance Principals not working
 
-Dynamic group + policy take a few minutes to propagate after `terraform apply`.
+The IAM policy takes a few minutes to propagate after `terraform apply`.
 Wait 5 minutes and restart:
 ```bash
 ssh -i /tmp/docreport_key opc@$IP 'sudo systemctl restart mcp-server'
@@ -455,10 +480,10 @@ cd terraform
 terraform destroy
 ```
 
-Type `yes`. This removes all ~15 resources: VM, Agent, KB, buckets, networking,
-IAM policy — everything.
+Type `yes`. This removes all resources: VM, Agent, KB, API Gateway, buckets,
+networking, IAM policy — everything.
 
 **Double-check:** OCI Console > your compartment > look for anything with
-`docreport-*`. Delete any stragglers manually.
+`<prefix>-*`. Delete any stragglers manually.
 
 > Do this the same day to avoid ongoing compute charges.
