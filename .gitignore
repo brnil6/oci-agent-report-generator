@@ -1,12 +1,12 @@
 # Terraform
-terraform/.terraform/
-terraform/.terraform.lock.hcl
-terraform/terraform.tfstate
-terraform/terraform.tfstate.backup
-terraform/.ssh/
+files/terraform/.terraform/
+files/terraform/.terraform.lock.hcl
+files/terraform/terraform.tfstate
+files/terraform/terraform.tfstate.backup
+files/terraform/.ssh/
 
 # Secrets
-terraform/terraform.tfvars
+files/terraform/terraform.tfvars
 
 # Python
 __pycache__/

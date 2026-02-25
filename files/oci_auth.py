@@ -1,3 +1,4 @@
+# Developed by: Brona Nilsson
 """
 OCI Authentication, LLM Chat, and Knowledge Base Search
 
@@ -49,7 +50,7 @@ def llm_chat(prompt, max_tokens=4000):
     """
     compartment_id = os.getenv("COMPARTMENT_OCID", os.getenv("TF_VAR_compartment_ocid"))
     region = os.getenv("OCI_REGION", os.getenv("TF_VAR_region"))
-    model = os.getenv("GENAI_MODEL", os.getenv("TF_VAR_genai_meta_model"))
+    model = os.getenv("GENAI_MODEL", os.getenv("TF_VAR_genai_model"))
     endpoint = (
         f"https://inference.generativeai.{region}.oci.oraclecloud.com"
         "/20231130/actions/chat"

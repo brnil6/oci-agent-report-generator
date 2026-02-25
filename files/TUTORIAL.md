@@ -77,18 +77,20 @@ limit, clean up unused KBs in the OCI Console or try another region.
 ```bash
 cd ~/dev
 git clone <repo-url> agent-day-doc-report
-cd agent-day-doc-report
+cd agent-day-doc-report/files
 ```
 
-### What's in the Repo
+### What's in this Directory
 
 ```
-agent-day-doc-report/
+files/
 +-- server.py              # MCP server + REST endpoint (FastMCP, port 8000)
 +-- docx_report.py         # Report engine (plan, parallel write, style, chart, assemble)
 +-- oci_auth.py            # OCI auth + LLM chat + KB search
 +-- openapi.json           # OpenAPI spec for the API endpoint tool
 +-- requirements.txt       # Python dependencies
++-- README.md              # Detailed architecture and deployment reference
++-- TUTORIAL.md            # This file — step-by-step walkthrough
 +-- sample_docs/           # Put your source documents here
 +-- terraform/
     +-- terraform.tfvars   # <-- EDIT THIS (3 values)
@@ -103,6 +105,8 @@ agent-day-doc-report/
     +-- cloud-init.yaml    # VM bootstrap (Python, deps, systemd)
     +-- outputs.tf         # IPs, OCIDs, helper commands
 ```
+
+All commands in this tutorial assume you are working from the `files/` directory.
 
 ---
 
@@ -126,7 +130,14 @@ The more relevant data you provide, the better the reports will be.
 
 ## Step 3: Configure terraform.tfvars
 
-Edit `terraform/terraform.tfvars`. You need to set **three values**:
+Copy the example and edit it:
+
+```bash
+cp terraform/terraform.tfvars.example terraform/terraform.tfvars
+vim terraform/terraform.tfvars
+```
+
+You need to set **three values**:
 
 ### 3.1 `tenancy_ocid`
 

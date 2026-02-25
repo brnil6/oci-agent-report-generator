@@ -1,15 +1,14 @@
+# Developed by: Brona Nilsson
 """
 Standalone MCP Server for DOCX Report Generation
 
-Exposes a single `generate_docx_report` tool that:
+Exposes a REST endpoint at /api/generate_report that:
   1. Plans sections (LLM call)
-  2. Searches KB per-section (OCI Agent Runtime API)
-  3. Writes each section (LLM call each)
-  4. Generates executive summary + conclusion (LLM calls)
-  5. Assembles DOCX (python-docx + matplotlib charts)
-  6. Uploads to Object Storage and returns URL
+  2. Writes all sections in parallel (LLM calls)
+  3. Assembles DOCX (python-docx + matplotlib charts)
+  4. Uploads to Object Storage and returns URL
 
-Designed to be registered as a custom MCP tool in OCI Agent Hub.
+Registered as an API endpoint tool on OCI Agent Hub via OpenAPI spec.
 """
 
 import os

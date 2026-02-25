@@ -38,7 +38,7 @@ output "ssh_private_key" {
 
 output "upload_documents_command" {
   description = "Command to upload documents to the KB bucket"
-  value       = "oci os object bulk-upload -ns ${local.object_storage_namespace} -bn ${oci_objectstorage_bucket.documents_bucket.name} --src-dir ./sample_docs --overwrite --content-type auto"
+  value       = "oci os object bulk-upload -ns ${local.object_storage_namespace} -bn ${oci_objectstorage_bucket.documents_bucket.name} --src-dir ../sample_docs --overwrite --content-type auto"
 }
 
 output "api_gateway_url" {

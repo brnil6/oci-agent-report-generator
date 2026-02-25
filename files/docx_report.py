@@ -1,3 +1,4 @@
+# Developed by: Brona Nilsson
 """
 DOCX Report Generation Module
 
